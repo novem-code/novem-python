@@ -7,6 +7,30 @@ from novem.vis import NovemVisAPI
 
 from .mail_sections import NovemEmailSection, PreviewSection
 
+# Spellings normalised to yes/no on write. The server sends a Reply-To only
+# for a stored "yes", and blocks sending only for a stored negative, so
+# writing the canonical spelling is what makes a value take effect.
+_YES = frozenset({"yes", "y", "true", "t", "on", "1"})
+_NO = frozenset({"no", "n", "nope", "false", "f", "off", "0"})
+# The exact values the server's send check treats as "sending disabled".
+_SEND_BLOCKED = frozenset({"no", "n", "nope", "false", "f", "off"})
+
+
+def _switch(value: Union[bool, str]) -> str:
+    """Encode a mail switch for writing.
+
+    Bools and recognised spellings become ``yes``/``no``; anything else is
+    written unchanged.
+    """
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    key = value.strip().lower()
+    if key in _YES:
+        return "yes"
+    if key in _NO:
+        return "no"
+    return value
+
 
 class Mail(NovemVisAPI):
     """A novem e-mail, addressed by name.
@@ -53,7 +77,7 @@ class Mail(NovemVisAPI):
         theme: Optional[str] = None,
         size: Optional[str] = None,
         template: Optional[str] = None,
-        reply_to: Optional[str] = None,
+        reply_to: Optional[Union[bool, str]] = None,
         **kwargs: Any,
     ) -> None:
         """
@@ -364,9 +388,28 @@ class Mail(NovemVisAPI):
         return self.api_write("/config/template", value)
 
     @property
-    def reply_to(self) -> str:
-        return self.api_read("/config/reply_to")
+    def reply_to(self) -> bool:
+        """Whether the sender's reply address is added as Reply-To.
+
+        On only when the stored value is ``yes`` (any case), which is the one
+        spelling the server acts on; an older stored ``true`` is off.
+        """
+        return self.api_read("/config/reply_to").lower() == "yes"
 
     @reply_to.setter
-    def reply_to(self, value: str) -> None:
-        return self.api_write("/config/reply_to", value)
+    def reply_to(self, value: Union[bool, str]) -> None:
+        return self.api_write("/config/reply_to", _switch(value))
+
+    @property
+    def enabled(self) -> bool:
+        """Whether the mail may be sent to its regular recipients.
+
+        On unless the stored value is a negative spelling (``no``, ``false``,
+        ``off``, ...), matching the server's send check: an empty or
+        unrecognised value still sends.
+        """
+        return self.api_read("/config/enabled").strip().lower() not in _SEND_BLOCKED
+
+    @enabled.setter
+    def enabled(self, value: Union[bool, str]) -> None:
+        return self.api_write("/config/enabled", _switch(value))
