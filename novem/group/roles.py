@@ -1,10 +1,20 @@
 import json
 from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Union
+from urllib.parse import quote
 
 from novem.exceptions import Novem404
 
 if TYPE_CHECKING:
     from novem.group import NovemGroupAPI
+
+
+def _seg(name: str) -> str:
+    """Percent-encode a role or member name as a single path segment.
+
+    Names and addresses may contain ``#``, ``?`` or ``/``, which would
+    otherwise end or split the path. ``@`` is legal in a segment and kept.
+    """
+    return quote(name, safe="@")
 
 
 class Roles:
@@ -38,22 +48,22 @@ class Roles:
 
         # Delete non-empty items
         for r in filter(None, rms):
-            self.api.api_delete(f"/roles/{self._role_type}/{r}")
+            self.api.api_delete(f"/roles/{self._role_type}/{_seg(r)}")
 
         # Add non-empty items
         for a in filter(None, adds):
-            self.api.api_create(f"/roles/{self._role_type}/{a}")
+            self.api.api_create(f"/roles/{self._role_type}/{_seg(a)}")
 
     def __iadd__(self, share: str) -> "Roles":
         """Add a new share to the plot"""
         if share not in self.get():
-            self.api.api_create(f"/roles/{self._role_type}/{share}")
+            self.api.api_create(f"/roles/{self._role_type}/{_seg(share)}")
         return self
 
     def __isub__(self, share: str) -> "Roles":
         """Remove a share from the plot"""
         if share in self.get():
-            self.api.api_delete(f"/roles/{self._role_type}/{share}")
+            self.api.api_delete(f"/roles/{self._role_type}/{_seg(share)}")
         return self
 
     def __eq__(self, other: object) -> bool:

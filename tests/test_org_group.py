@@ -687,3 +687,27 @@ def test_group_option_reads_ignore_the_trailing_newline(requests_mock):
     )
     assert group.config.options.allow_inbound_mail is True
     assert group.config.options.mail_verify_spf is False
+
+
+def test_org_group_role_names_are_percent_encoded(requests_mock):
+    base = os.path.dirname(os.path.abspath(__file__))
+    config_file = f"{base}/test.conf"
+    config = configparser.ConfigParser()
+    config.read(config_file)
+    api_root = config["general"]["api_root"]
+
+    group = f"{api_root}admin/orgs/o/groups/g"
+    requests_mock.register_uri("put", re.compile(f"{api_root}admin/orgs/o.*"), text="")
+    requests_mock.register_uri("delete", re.compile(f"{group}/roles/members/.+"), text="")
+    current = [{"name": "old#1"}]
+    requests_mock.register_uri("get", f"{group}/roles/members", text=lambda r, c: json.dumps(current))
+
+    g = Org("o", config_path=config_file).Group("g", config_path=config_file)
+
+    g.roles.members = ["a/b@example.com", "q?x"]
+    g.roles.members -= "old#1"
+
+    sent = [(r.method, r.url) for r in requests_mock.request_history if "/roles/members/" in r.url]
+    assert ("DELETE", f"{group}/roles/members/old%231") in sent
+    assert ("PUT", f"{group}/roles/members/a%2Fb@example.com") in sent
+    assert ("PUT", f"{group}/roles/members/q%3Fx") in sent
