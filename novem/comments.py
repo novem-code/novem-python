@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
-from .api_ref import Novem409, NovemAPI
+from .api_ref import Novem409, NovemAPI, NovemException, raise_on_response
 
 # Single-letter FQNP type codes to API path plurals
 _TYPE_MAP: Dict[str, str] = {
@@ -570,8 +570,9 @@ class Context(NovemAPI):
 
         Raises:
             Novem409: a comment with this slug already exists with different
-                text (e.g. a concurrent writer won the race). Repeating a
-                reply with the same text is a no-op.
+                text (e.g. a concurrent writer won the race), or the slug
+                belongs to a deleted comment. Repeating a reply with the same
+                text is a no-op.
         """
         self._do_reply(text, title)
 
@@ -637,6 +638,7 @@ class Context(NovemAPI):
         slug = title or _gen_slug()
         username = self.me
         my_ref = f"@{username}~{slug}"
+        is_topic = False
 
         # Walk the full comment chain to reply under the correct parent
         if self._comment_chain:
@@ -656,20 +658,54 @@ class Context(NovemAPI):
             else:
                 create_path = f"{base}/{slug}"
                 full_path = f"{base}/{my_ref}"
+                is_topic = True
 
         msg_path = f"{full_path}/msg"
-        if not self.create(create_path):
-            # 409: the comment already exists. Writing over it is right when
-            # it is our own earlier attempt (same text, or created but never
-            # written), but not when another writer won the create race with
-            # different text -- that would silently replace their message.
-            existing = self.read(msg_path)
-            if existing.strip() == text.strip():
-                return full_path
-            if existing.strip():
-                raise Novem409(f"{full_path} already exists with different text")
-        self.write(msg_path, text)
-        return full_path
+
+        # The create carries the text, so the comment never exists without
+        # its message and two racing writers cannot overwrite each other.
+        # A comment create stores the body as the message. A topic create
+        # reads a body that parses as JSON as a structured payload and keeps
+        # only its "message", so text such as `42` or `{"a": 1}` would be
+        # lost: wrap it in that payload.
+        if is_topic:
+            content_type, body = "application/json", json.dumps({"message": text})
+        else:
+            content_type, body = "text/plain", text
+        r = self._session.put(
+            f"{self._api_root}{create_path}",
+            headers={"Content-type": content_type},
+            data=body.encode("utf-8"),
+        )
+        if r.ok:
+            return full_path
+        if r.status_code != 409:
+            raise_on_response(r)
+
+        # 409: a comment with this slug exists. Repeating our own reply is a
+        # no-op; anything else is a conflict the caller has to resolve.
+        existing = self.read(msg_path)
+        if existing.strip() == text.strip():
+            return full_path
+        if not existing.strip():
+            # created without a message (an older client creates first and
+            # writes after); finishing that write is safe
+            self.write(msg_path, text)
+            return full_path
+        if self._is_deleted(full_path):
+            raise Novem409(f"{full_path} belongs to a deleted comment; use another title")
+        raise Novem409(f"{full_path} already exists with different text")
+
+    def _is_deleted(self, comment_path: str) -> bool:
+        """A deleted comment keeps its slug, with a read-only message."""
+        try:
+            entries = json.loads(self.read(f"{comment_path}/"))
+        except (NovemException, ValueError):
+            return False
+        for entry in entries if isinstance(entries, list) else []:
+            if isinstance(entry, dict) and entry.get("name") == "msg":
+                return "POST" not in entry.get("actions", [])
+        return False
 
 
 # ---------------------------------------------------------------------------

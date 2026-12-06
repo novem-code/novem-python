@@ -375,10 +375,10 @@ def test_context_reply_with_chain(requests_mock):
     put_reqs = [r for r in history if r.method == "PUT" and "threads" in r.path]
     post_reqs = [r for r in history if r.method == "POST" and "threads" in r.path]
     assert len(put_reqs) >= 1
-    assert len(post_reqs) >= 1
-    # Create uses bare slug, write uses @username~slug
+    # Create uses bare slug and carries the text: no separate write
     assert "@dana~topic/comments/@bob~reply/comments/r" in put_reqs[-1].path
-    assert "@dana~topic/comments/@bob~reply/comments/@tester~r" in post_reqs[-1].path
+    assert put_reqs[-1].text == "Great point!"
+    assert post_reqs == []
 
 
 def test_context_reply_with_title(requests_mock):
@@ -398,9 +398,10 @@ def test_context_reply_with_title(requests_mock):
     history = requests_mock.request_history
     put_reqs = [r for r in history if r.method == "PUT" and "threads" in r.path]
     post_reqs = [r for r in history if r.method == "POST" and "threads" in r.path]
-    # Create uses bare slug, write uses @username~slug
+    # Create uses bare slug
     assert "@dana~topic/comments/agreed" in put_reqs[-1].path
-    assert "@dana~topic/comments/@tester~agreed" in post_reqs[-1].path
+    assert put_reqs[-1].text == "I agree!"  # the create carries the text
+    assert post_reqs == []
 
 
 def test_context_reply_deep_chain(requests_mock):
@@ -427,9 +428,8 @@ def test_context_reply_deep_chain(requests_mock):
     # Create uses bare slug
     expected_create = "@dana~topic/comments/@bob~mid/comments/@charlie~leaf/comments/deeper"
     assert expected_create in put_reqs[-1].path
-    # Write uses @username~slug
-    expected_full = "@dana~topic/comments/@bob~mid/comments/@charlie~leaf/comments/@tester~deeper"
-    assert expected_full in post_reqs[-1].path
+    assert put_reqs[-1].text == "Deep reply!"  # the create carries the text
+    assert post_reqs == []
 
 
 def test_context_reply_org_group(requests_mock):
@@ -450,7 +450,8 @@ def test_context_reply_org_group(requests_mock):
     put_reqs = [r for r in history if r.method == "PUT" and "threads" in r.path]
     post_reqs = [r for r in history if r.method == "POST" and "threads" in r.path]
     assert "orgs/myorg/groups/mygroup/threads/@dana~topic/comments/reply1" in put_reqs[-1].path
-    assert "orgs/myorg/groups/mygroup/threads/@dana~topic/comments/@tester~reply1" in post_reqs[-1].path
+    assert put_reqs[-1].text == "Group reply!"  # the create carries the text
+    assert post_reqs == []
 
 
 def test_context_reply_user_group(requests_mock):
@@ -471,7 +472,8 @@ def test_context_reply_user_group(requests_mock):
     put_reqs = [r for r in history if r.method == "PUT" and "threads" in r.path]
     post_reqs = [r for r in history if r.method == "POST" and "threads" in r.path]
     assert "users/alice/groups/mygroup/threads/@dana~topic/comments/reply1" in put_reqs[-1].path
-    assert "users/alice/groups/mygroup/threads/@dana~topic/comments/@tester~reply1" in post_reqs[-1].path
+    assert put_reqs[-1].text == "Group reply!"  # the create carries the text
+    assert post_reqs == []
 
 
 # ---------------------------------------------------------------------------
@@ -705,40 +707,122 @@ def test_message_lines_paragraph():
     assert lines == ["| Just a simple paragraph."]
 
 
-def _reply_conflict_ctx(requests_mock, existing_msg):
+def _reply_conflict_ctx(requests_mock, existing_msg, msg_actions=("GET", "POST", "OPTIONS")):
+    import json
     import re
 
     base = os.path.dirname(os.path.abspath(__file__))
     config_file = f"{base}/test.conf"
 
     threads_re = re.compile(r".*/vis/plots/myplot/threads/.*")
-    requests_mock.register_uri("PUT", threads_re, status_code=409, json={"message": "exists"})
-    requests_mock.register_uri("GET", re.compile(r".*/@sondov~agreed/msg$"), text=existing_msg)
+    put = requests_mock.register_uri("PUT", threads_re, status_code=409, json={"message": "exists"})
+    requests_mock.register_uri("GET", re.compile(r".*/@tester~agreed/msg$"), text=existing_msg)
+    requests_mock.register_uri(
+        "GET",
+        re.compile(r".*/@tester~agreed/$"),
+        text=json.dumps([{"name": "msg", "type": "file", "actions": list(msg_actions)}]),
+    )
     post = requests_mock.register_uri("POST", threads_re, status_code=200)
 
-    ctx = Context("/u/alice/p/myplot/c/@sen~topic", config_path=config_file)
-    ctx._me = "sondov"
-    return ctx, post
+    ctx = Context("/u/alice/p/myplot/c/@dana~topic", config_path=config_file)
+    ctx._me = "tester"
+    return ctx, put, post
+
+
+def test_context_reply_sends_text_with_create(requests_mock):
+    import re
+
+    base = os.path.dirname(os.path.abspath(__file__))
+    threads_re = re.compile(r".*/vis/plots/myplot/threads/.*")
+    put = requests_mock.register_uri("PUT", threads_re, status_code=201)
+    post = requests_mock.register_uri("POST", threads_re, status_code=200)
+
+    ctx = Context("/u/alice/p/myplot/c/@dana~topic", config_path=f"{base}/test.conf")
+    ctx._me = "tester"
+    ctx.reply("I agree!", title="agreed")
+
+    assert put.call_count == 1
+    assert put.last_request.path.endswith("/@dana~topic/comments/agreed")
+    assert put.last_request.text == "I agree!"
+    assert put.last_request.headers["Content-type"] == "text/plain"
+    assert not post.called
 
 
 def test_context_reply_conflict_with_different_text_raises(requests_mock):
     from novem.exceptions import Novem409
 
-    ctx, post = _reply_conflict_ctx(requests_mock, "someone else's reply")
+    ctx, _, post = _reply_conflict_ctx(requests_mock, "someone else's reply")
     with pytest.raises(Novem409, match="different text"):
         ctx.reply("I agree!", title="agreed")
     assert not post.called
 
 
 def test_context_reply_conflict_with_same_text_is_noop(requests_mock):
-    ctx, post = _reply_conflict_ctx(requests_mock, "I agree!\n")
+    ctx, _, post = _reply_conflict_ctx(requests_mock, "I agree!\n")
     ctx.reply("I agree!", title="agreed")
     assert not post.called
 
 
+def test_context_reply_retry_with_mentions_is_noop(requests_mock):
+    # stored text round-trips byte for byte, mentions included, so retrying
+    # a reply that mentions people must not raise a spurious conflict
+    text = "thanks @alice and @bob, see +alice~team and @dana~topic"
+    ctx, _, post = _reply_conflict_ctx(requests_mock, text)
+    ctx.reply(text, title="agreed")
+    assert not post.called
+
+
 def test_context_reply_conflict_with_empty_msg_writes(requests_mock):
-    # created by an earlier attempt that never wrote its message
-    ctx, post = _reply_conflict_ctx(requests_mock, "")
+    # created by an older client that creates first and writes after
+    ctx, _, post = _reply_conflict_ctx(requests_mock, "")
     ctx.reply("I agree!", title="agreed")
     assert post.called
     assert post.last_request.text == "I agree!"
+
+
+def test_context_reply_on_deleted_slug_says_so(requests_mock):
+    from novem.exceptions import Novem409
+
+    ctx, _, post = _reply_conflict_ctx(requests_mock, "[deleted]", msg_actions=("GET", "OPTIONS"))
+    with pytest.raises(Novem409, match="deleted comment"):
+        ctx.reply("I agree!", title="agreed")
+    assert not post.called
+
+
+# Text that parses as JSON: a topic create would read it as a payload
+_JSON_LOOKING = ["42", "true", '"quoted"', '{"a": 1}', "[1, 2]", '{"message": "inner"}']
+
+
+@pytest.mark.parametrize("text", _JSON_LOOKING)
+def test_context_reply_new_topic_wraps_text(requests_mock, text):
+    import json
+    import re
+
+    base = os.path.dirname(os.path.abspath(__file__))
+    put = requests_mock.register_uri("PUT", re.compile(r".*/vis/plots/myplot/threads/.*"), status_code=201)
+
+    # no focused comment and no existing topic: the reply creates a topic
+    ctx = Context("/u/alice/p/myplot", config_path=f"{base}/test.conf")
+    ctx._me = "tester"
+    ctx._raw_topics, ctx._raw_vars, ctx._topics = [], [], []
+    ctx.reply(text, title="fresh")
+
+    assert put.last_request.path.endswith("/threads/fresh")
+    assert put.last_request.headers["Content-type"] == "application/json"
+    assert json.loads(put.last_request.text) == {"message": text}
+
+
+@pytest.mark.parametrize("text", _JSON_LOOKING)
+def test_context_reply_comment_sends_text_as_is(requests_mock, text):
+    import re
+
+    base = os.path.dirname(os.path.abspath(__file__))
+    put = requests_mock.register_uri("PUT", re.compile(r".*/vis/plots/myplot/threads/.*"), status_code=201)
+
+    ctx = Context("/u/alice/p/myplot/c/@dana~topic", config_path=f"{base}/test.conf")
+    ctx._me = "tester"
+    ctx.reply(text, title="agreed")
+
+    assert put.last_request.path.endswith("/@dana~topic/comments/agreed")
+    assert put.last_request.headers["Content-type"] == "text/plain"
+    assert put.last_request.text == text

@@ -210,6 +210,7 @@ class SpaceContent:
         headers: Optional[Dict[str, str]] = None,
         data: Optional[bytes] = None,
         params: Optional[Dict[str, str]] = None,
+        exists_on_412: bool = False,
     ) -> Any:
         url = self._url(path)
 
@@ -222,7 +223,7 @@ class SpaceContent:
             raise Novem404(f"{path or '/'}")
         if r.status_code == 403:
             raise Novem403(f"{path or '/'}")
-        if r.status_code == 409:
+        if r.status_code == 409 or (exists_on_412 and r.status_code == 412):
             # raise_on_response treats 409 as success; for content requests it
             # means the write did not happen (e.g. a create-only PUT on an
             # existing file), so it must not pass silently.
@@ -354,10 +355,9 @@ class SpaceContent:
     ) -> None:
         """Write a file (create or replace); parent folders are auto-created.
 
-        ``if_match`` writes only when the file's current ETag matches;
-        ``no_clobber`` refuses to replace an existing file. A failed
-        condition raises a NovemException (412, or Novem409 when the file
-        already exists).
+        ``if_match`` writes only when the file's current ETag matches, and a
+        mismatch raises a NovemException. ``no_clobber`` refuses to replace
+        an existing file and raises Novem409 if there is one.
         """
         npath = _norm(path)
         if npath.endswith("/"):
@@ -376,7 +376,9 @@ class SpaceContent:
 
         # PUT is create-only (409 if the file exists); POST is the upsert.
         method = "PUT" if no_clobber else "POST"
-        self._request(method, npath, headers=headers, data=body)
+        # an existing file fails If-None-Match with 412 or the create-only
+        # PUT with 409; either way it means "already exists"
+        self._request(method, npath, headers=headers, data=body, exists_on_412=no_clobber and not if_match)
 
     def write_bytes(
         self,

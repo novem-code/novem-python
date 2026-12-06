@@ -3,6 +3,8 @@ from typing import Callable, Dict, List, Optional, Set, Tuple
 
 import requests
 
+from .api_ref import NovemException
+
 # Written at the root of a dump that may not hold every managed file, so a
 # later load knows not to delete what the dump merely could not see.
 PARTIAL_MARKER = ".novem-partial"
@@ -52,6 +54,18 @@ class NovemTreeSync:
     user: Optional[str]
     whoami: Callable[[], str]  # declared only: a method here would shadow NovemAPI's
 
+    def _identity(self) -> Optional[str]:
+        """Our username, or None when the lookup fails.
+
+        A dump only needs this to tell whether it is complete. When we cannot
+        tell, the caller treats the dump as partial: a load then never
+        deletes, which is the safe side.
+        """
+        try:
+            return self.whoami()
+        except (NovemException, requests.RequestException):
+            return None
+
     def _sync_base(self, user_aware: bool) -> str:  # pragma: no cover - hook
         raise NotImplementedError
 
@@ -100,7 +114,7 @@ class NovemTreeSync:
 
         # Our own resource dumps in full. Another user's resource shows only
         # what our share grants, so files its owner has may be missing.
-        partial = bool(self.user) and self.user != self.whoami()
+        partial = bool(self.user) and self.user != self._identity()
         if partial:
             out.mkdir(parents=True, exist_ok=True)
             marker.write_text(
