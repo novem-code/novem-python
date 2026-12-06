@@ -703,3 +703,42 @@ def test_message_lines_paragraph():
     msg = "Just a simple paragraph."
     lines = _render_message_lines(msg, "| ", 80)
     assert lines == ["| Just a simple paragraph."]
+
+
+def _reply_conflict_ctx(requests_mock, existing_msg):
+    import re
+
+    base = os.path.dirname(os.path.abspath(__file__))
+    config_file = f"{base}/test.conf"
+
+    threads_re = re.compile(r".*/vis/plots/myplot/threads/.*")
+    requests_mock.register_uri("PUT", threads_re, status_code=409, json={"message": "exists"})
+    requests_mock.register_uri("GET", re.compile(r".*/@sondov~agreed/msg$"), text=existing_msg)
+    post = requests_mock.register_uri("POST", threads_re, status_code=200)
+
+    ctx = Context("/u/alice/p/myplot/c/@sen~topic", config_path=config_file)
+    ctx._me = "sondov"
+    return ctx, post
+
+
+def test_context_reply_conflict_with_different_text_raises(requests_mock):
+    from novem.exceptions import Novem409
+
+    ctx, post = _reply_conflict_ctx(requests_mock, "someone else's reply")
+    with pytest.raises(Novem409, match="different text"):
+        ctx.reply("I agree!", title="agreed")
+    assert not post.called
+
+
+def test_context_reply_conflict_with_same_text_is_noop(requests_mock):
+    ctx, post = _reply_conflict_ctx(requests_mock, "I agree!\n")
+    ctx.reply("I agree!", title="agreed")
+    assert not post.called
+
+
+def test_context_reply_conflict_with_empty_msg_writes(requests_mock):
+    # created by an earlier attempt that never wrote its message
+    ctx, post = _reply_conflict_ctx(requests_mock, "")
+    ctx.reply("I agree!", title="agreed")
+    assert post.called
+    assert post.last_request.text == "I agree!"
