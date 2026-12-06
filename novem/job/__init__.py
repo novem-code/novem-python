@@ -41,8 +41,9 @@ class NovemJobAPI(NovemTreeSync, NovemAPI):
         if "user" in kwargs and kwargs["user"]:
             self.user = kwargs["user"]
 
-        if "create" not in kwargs or kwargs["create"]:
-            # create when used as an api unless specifically told not to
+        if ("create" not in kwargs or kwargs["create"]) and not self.user:
+            # create when used as an api unless specifically told not to;
+            # another user's resource is never created on their behalf
             self.api_create("")
 
         self.config = NovemJobConfig(self)
@@ -144,10 +145,7 @@ class NovemJobAPI(NovemTreeSync, NovemAPI):
                  for the type file in the config folder
         value: the value to write to the file
         """
-        if self.user:
-            print("You cannot modify another user's job")
-            return
-
+        # another user's resource: the server's share permissions decide
         path = self._path(relpath)
 
         if self._debug:
@@ -179,8 +177,10 @@ class NovemJobAPI(NovemTreeSync, NovemAPI):
                  for the type file in the config folder
         value: the value to write to the file
         """
-        if self.user:
-            print("You cannot modify another user's job")
+        if self.user and not relpath.strip("/"):
+            # the server refuses to create a resource in another user's
+            # namespace, whatever the shares grant
+            print("Skipping create: a job cannot be created in another user's namespace")
             return
 
         path = self._path(relpath)
@@ -210,10 +210,7 @@ class NovemJobAPI(NovemTreeSync, NovemAPI):
                  for the type file in the config folder
         value: the value to write to the file
         """
-        if self.user:
-            print("You cannot modify another user's job")
-            return
-
+        # another user's resource: the server's share permissions decide
         path = self._path(relpath)
 
         if self._debug:
@@ -486,9 +483,6 @@ class NovemJobAPI(NovemTreeSync, NovemAPI):
     def _sync_base(self, user_aware: bool) -> str:
         # _path() is already user-aware
         return self._path()
-
-    def _sync_label(self) -> str:
-        return "job"
 
     def api_tree(self, colors: bool = False, relpath: str = "/") -> str:
         """

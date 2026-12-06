@@ -4,6 +4,9 @@ The path builders concatenate straight onto the resource root, so an
 unprefixed relpath used to yield ".../my-plotconfig/type".
 """
 
+import io
+from contextlib import redirect_stdout
+
 import pytest
 import requests_mock as rm_mod
 
@@ -73,14 +76,50 @@ def test_empty_relpath_addresses_the_resource_root(job, requests_mock):
     assert job._path("") == f"{API_ROOT}code/jobs/res"
 
 
-def test_vis_user_path_is_get_only(requests_mock):
-    """Reads may target another user; writes are refused rather than retargeted."""
-    p = mk(Plot, user="other")
+@pytest.mark.parametrize("cls,base", [(Plot, "vis/plots/res"), (Job, "code/jobs/res"), (Space, "code/spaces/res")])
+def test_other_user_writes_go_to_user_path(requests_mock, cls, base):
+    """Reads, writes and deletes on another user's resource target their namespace;
+    the server's share permissions decide. Creates are never sent."""
+    obj = mk(cls, user="other")
+    requests_mock.register_uri(rm_mod.ANY, rm_mod.ANY, text="", status_code=200)
 
-    requests_mock.register_uri("GET", rm_mod.ANY, text="", status_code=200)
-    p.api_read("config/type")
-    assert requests_mock.last_request.url == f"{API_ROOT}users/other/vis/plots/res/config/type"
+    obj.api_read("config/type")
+    obj.api_write("config/type", "value")
+    obj.api_delete("config/type")
+    obj.api_create("shared/public")  # beneath the resource: the server decides
 
-    before = requests_mock.call_count
-    p.api_write("config/type", "value")
-    assert requests_mock.call_count == before, "a write against another user must not reach the API"
+    out = io.StringIO()
+    with redirect_stdout(out):
+        obj.api_create("")  # the resource itself: never sent
+        obj.api_create("/")
+    assert out.getvalue().count("Skipping create") == 2
+
+    sent = [(r.method, r.url) for r in requests_mock.request_history]
+    url = f"{API_ROOT}users/other/{base}/config/type"
+    share = f"{API_ROOT}users/other/{base}/shared/public"
+    assert sent == [("GET", url), ("POST", url), ("DELETE", url), ("PUT", share)]
+
+
+@pytest.mark.parametrize("cls", [Plot, Job, Space])
+def test_other_user_constructor_does_not_create(requests_mock, cls):
+    requests_mock.register_uri(rm_mod.ANY, rm_mod.ANY, text="", status_code=200)
+    out = io.StringIO()
+    with redirect_stdout(out):
+        cls("res", api_root=API_ROOT, ignore_config=True, token="nbt-toktok", user="other")
+    assert requests_mock.request_history == []
+    assert out.getvalue() == ""
+
+
+@pytest.mark.parametrize("status", [404, 403])
+@pytest.mark.parametrize("cls", [Plot, Job, Space])
+def test_other_user_write_refused_by_server_raises(requests_mock, cls, status):
+    # the server refuses with 404 or 403 depending on the resource type
+    from novem.exceptions import NovemException
+
+    obj = mk(cls, user="other")
+    requests_mock.register_uri(rm_mod.ANY, rm_mod.ANY, status_code=status, json={"message": "refused"})
+
+    with pytest.raises(NovemException):
+        obj.api_write("config/type", "value")
+    with pytest.raises(NovemException):
+        obj.api_delete("config/type")
