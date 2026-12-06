@@ -88,14 +88,14 @@ def test_parse_fqnp_user_group():
 
 
 def test_parse_fqnp_org_group_with_comments():
-    p = _parse_fqnp("/o/myorg/g/mygroup/c/@sen~topic/c/@bob~reply")
+    p = _parse_fqnp("/o/myorg/g/mygroup/c/@dana~topic/c/@bob~reply")
     assert p.org == "myorg"
     assert p.group_name == "mygroup"
     assert p.group_type == "org_group"
 
 
 def test_parse_fqnp_user_group_with_comments():
-    p = _parse_fqnp("/u/alice/grp/mygroup/c/@sen~topic")
+    p = _parse_fqnp("/u/alice/grp/mygroup/c/@dana~topic")
     assert p.user == "alice"
     assert p.group_name == "mygroup"
     assert p.group_type == "user_group"
@@ -118,20 +118,20 @@ def test_split_comment_path_no_comments():
 
 
 def test_split_comment_path_single():
-    base, segs = _split_comment_path("/u/alice/p/myplot/c/@sen~topic")
+    base, segs = _split_comment_path("/u/alice/p/myplot/c/@dana~topic")
     assert base == "/u/alice/p/myplot"
-    assert segs == ["@sen~topic"]
+    assert segs == ["@dana~topic"]
 
 
 def test_split_comment_path_nested():
-    fqnp = "/u/trt/p/ex-spx-treemap/c/@sen~color-config/c/@trt~css-override/c/@mmy~diverging-palettes"
+    fqnp = "/u/eve/p/ex-spx-treemap/c/@dana~color-config/c/@eve~css-override/c/@frank~diverging-palettes"
     base, segs = _split_comment_path(fqnp)
-    assert base == "/u/trt/p/ex-spx-treemap"
-    assert segs == ["@sen~color-config", "@trt~css-override", "@mmy~diverging-palettes"]
+    assert base == "/u/eve/p/ex-spx-treemap"
+    assert segs == ["@dana~color-config", "@eve~css-override", "@frank~diverging-palettes"]
 
 
 def test_parse_fqnp_strips_comment_segments():
-    p = _parse_fqnp("/u/alice/p/myplot/c/@sen~topic/c/@bob~reply")
+    p = _parse_fqnp("/u/alice/p/myplot/c/@dana~topic/c/@bob~reply")
     assert p.user == "alice"
     assert p.vis_type == "plots"
     assert p.vis_id == "myplot"
@@ -249,7 +249,7 @@ def test_context_threads_base_other_user():
     base = os.path.dirname(os.path.abspath(__file__))
     config_file = f"{base}/test.conf"
 
-    # alice != sondov (config username), so use long path
+    # alice != tester (config username), so use long path
     ctx = Context("/u/alice/p/myplot", config_path=config_file)
     assert ctx._threads_base == "users/alice/vis/plots/myplot/threads"
     assert ctx._user == "alice"
@@ -261,8 +261,8 @@ def test_context_threads_base_own_user():
     base = os.path.dirname(os.path.abspath(__file__))
     config_file = f"{base}/test.conf"
 
-    # sondov == sondov (config username), so use short path
-    ctx = Context("/u/sondov/p/myplot", config_path=config_file)
+    # tester == tester (config username), so use short path
+    ctx = Context("/u/tester/p/myplot", config_path=config_file)
     assert ctx._threads_base == "vis/plots/myplot/threads"
 
 
@@ -270,10 +270,10 @@ def test_context_comment_chain():
     base = os.path.dirname(os.path.abspath(__file__))
     config_file = f"{base}/test.conf"
 
-    ctx = Context("/u/alice/p/myplot/c/@sen~topic/c/@bob~reply", config_path=config_file)
+    ctx = Context("/u/alice/p/myplot/c/@dana~topic/c/@bob~reply", config_path=config_file)
     assert ctx._threads_base == "users/alice/vis/plots/myplot/threads"
     assert ctx._user == "alice"
-    assert ctx._comment_chain == ["@sen~topic", "@bob~reply"]
+    assert ctx._comment_chain == ["@dana~topic", "@bob~reply"]
 
 
 def test_context_threads_base_org_group():
@@ -288,7 +288,7 @@ def test_context_threads_base_user_group_other():
     base = os.path.dirname(os.path.abspath(__file__))
     config_file = f"{base}/test.conf"
 
-    # alice != sondov (config username), so use long path
+    # alice != tester (config username), so use long path
     ctx = Context("/u/alice/grp/mygroup", config_path=config_file)
     assert ctx._threads_base == "users/alice/groups/mygroup/threads"
 
@@ -297,8 +297,8 @@ def test_context_threads_base_user_group_own():
     base = os.path.dirname(os.path.abspath(__file__))
     config_file = f"{base}/test.conf"
 
-    # sondov == sondov, so use short path
-    ctx = Context("/u/sondov/grp/mygroup", config_path=config_file)
+    # tester == tester, so use short path
+    ctx = Context("/u/tester/grp/mygroup", config_path=config_file)
     assert ctx._threads_base == "groups/mygroup/threads"
 
 
@@ -306,9 +306,9 @@ def test_context_org_group_comment_chain():
     base = os.path.dirname(os.path.abspath(__file__))
     config_file = f"{base}/test.conf"
 
-    ctx = Context("/o/myorg/g/mygroup/c/@sen~topic/c/@bob~reply", config_path=config_file)
+    ctx = Context("/o/myorg/g/mygroup/c/@dana~topic/c/@bob~reply", config_path=config_file)
     assert ctx._threads_base == "orgs/myorg/groups/mygroup/threads"
-    assert ctx._comment_chain == ["@sen~topic", "@bob~reply"]
+    assert ctx._comment_chain == ["@dana~topic", "@bob~reply"]
 
 
 def test_context_user_only_no_threads():
@@ -367,8 +367,8 @@ def test_context_reply_with_chain(requests_mock):
     requests_mock.register_uri("POST", threads_re, status_code=200)
 
     # FQNP with /c/ chain — reply() builds the full REST path
-    ctx = Context("/u/alice/p/myplot/c/@sen~topic/c/@bob~reply", config_path=config_file)
-    ctx._me = "sondov"
+    ctx = Context("/u/alice/p/myplot/c/@dana~topic/c/@bob~reply", config_path=config_file)
+    ctx._me = "tester"
     ctx.reply("Great point!")
 
     history = requests_mock.request_history
@@ -377,8 +377,8 @@ def test_context_reply_with_chain(requests_mock):
     assert len(put_reqs) >= 1
     assert len(post_reqs) >= 1
     # Create uses bare slug, write uses @username~slug
-    assert "@sen~topic/comments/@bob~reply/comments/r" in put_reqs[-1].path
-    assert "@sen~topic/comments/@bob~reply/comments/@sondov~r" in post_reqs[-1].path
+    assert "@dana~topic/comments/@bob~reply/comments/r" in put_reqs[-1].path
+    assert "@dana~topic/comments/@bob~reply/comments/@tester~r" in post_reqs[-1].path
 
 
 def test_context_reply_with_title(requests_mock):
@@ -391,16 +391,16 @@ def test_context_reply_with_title(requests_mock):
     requests_mock.register_uri("PUT", threads_re, status_code=201)
     requests_mock.register_uri("POST", threads_re, status_code=200)
 
-    ctx = Context("/u/alice/p/myplot/c/@sen~topic", config_path=config_file)
-    ctx._me = "sondov"
+    ctx = Context("/u/alice/p/myplot/c/@dana~topic", config_path=config_file)
+    ctx._me = "tester"
     ctx.reply("I agree!", title="agreed")
 
     history = requests_mock.request_history
     put_reqs = [r for r in history if r.method == "PUT" and "threads" in r.path]
     post_reqs = [r for r in history if r.method == "POST" and "threads" in r.path]
     # Create uses bare slug, write uses @username~slug
-    assert "@sen~topic/comments/agreed" in put_reqs[-1].path
-    assert "@sen~topic/comments/@sondov~agreed" in post_reqs[-1].path
+    assert "@dana~topic/comments/agreed" in put_reqs[-1].path
+    assert "@dana~topic/comments/@tester~agreed" in post_reqs[-1].path
 
 
 def test_context_reply_deep_chain(requests_mock):
@@ -415,20 +415,20 @@ def test_context_reply_deep_chain(requests_mock):
 
     # 4-level deep chain
     ctx = Context(
-        "/u/alice/p/myplot/c/@sen~topic/c/@bob~mid/c/@charlie~leaf",
+        "/u/alice/p/myplot/c/@dana~topic/c/@bob~mid/c/@charlie~leaf",
         config_path=config_file,
     )
-    ctx._me = "sondov"
+    ctx._me = "tester"
     ctx.reply("Deep reply!", title="deeper")
 
     history = requests_mock.request_history
     put_reqs = [r for r in history if r.method == "PUT" and "threads" in r.path]
     post_reqs = [r for r in history if r.method == "POST" and "threads" in r.path]
     # Create uses bare slug
-    expected_create = "@sen~topic/comments/@bob~mid/comments/@charlie~leaf/comments/deeper"
+    expected_create = "@dana~topic/comments/@bob~mid/comments/@charlie~leaf/comments/deeper"
     assert expected_create in put_reqs[-1].path
     # Write uses @username~slug
-    expected_full = "@sen~topic/comments/@bob~mid/comments/@charlie~leaf/comments/@sondov~deeper"
+    expected_full = "@dana~topic/comments/@bob~mid/comments/@charlie~leaf/comments/@tester~deeper"
     assert expected_full in post_reqs[-1].path
 
 
@@ -442,15 +442,15 @@ def test_context_reply_org_group(requests_mock):
     requests_mock.register_uri("PUT", threads_re, status_code=201)
     requests_mock.register_uri("POST", threads_re, status_code=200)
 
-    ctx = Context("/o/myorg/g/mygroup/c/@sen~topic", config_path=config_file)
-    ctx._me = "sondov"
+    ctx = Context("/o/myorg/g/mygroup/c/@dana~topic", config_path=config_file)
+    ctx._me = "tester"
     ctx.reply("Group reply!", title="reply1")
 
     history = requests_mock.request_history
     put_reqs = [r for r in history if r.method == "PUT" and "threads" in r.path]
     post_reqs = [r for r in history if r.method == "POST" and "threads" in r.path]
-    assert "orgs/myorg/groups/mygroup/threads/@sen~topic/comments/reply1" in put_reqs[-1].path
-    assert "orgs/myorg/groups/mygroup/threads/@sen~topic/comments/@sondov~reply1" in post_reqs[-1].path
+    assert "orgs/myorg/groups/mygroup/threads/@dana~topic/comments/reply1" in put_reqs[-1].path
+    assert "orgs/myorg/groups/mygroup/threads/@dana~topic/comments/@tester~reply1" in post_reqs[-1].path
 
 
 def test_context_reply_user_group(requests_mock):
@@ -463,15 +463,15 @@ def test_context_reply_user_group(requests_mock):
     requests_mock.register_uri("PUT", threads_re, status_code=201)
     requests_mock.register_uri("POST", threads_re, status_code=200)
 
-    ctx = Context("/u/alice/grp/mygroup/c/@sen~topic", config_path=config_file)
-    ctx._me = "sondov"
+    ctx = Context("/u/alice/grp/mygroup/c/@dana~topic", config_path=config_file)
+    ctx._me = "tester"
     ctx.reply("Group reply!", title="reply1")
 
     history = requests_mock.request_history
     put_reqs = [r for r in history if r.method == "PUT" and "threads" in r.path]
     post_reqs = [r for r in history if r.method == "POST" and "threads" in r.path]
-    assert "users/alice/groups/mygroup/threads/@sen~topic/comments/reply1" in put_reqs[-1].path
-    assert "users/alice/groups/mygroup/threads/@sen~topic/comments/@sondov~reply1" in post_reqs[-1].path
+    assert "users/alice/groups/mygroup/threads/@dana~topic/comments/reply1" in put_reqs[-1].path
+    assert "users/alice/groups/mygroup/threads/@dana~topic/comments/@tester~reply1" in post_reqs[-1].path
 
 
 # ---------------------------------------------------------------------------

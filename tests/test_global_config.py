@@ -67,7 +67,7 @@ def test_use_profile_selects_config_file_profile(requests_mock, fs):
     _, cfg = resolve()
     assert isinstance(cfg, NovemConfig)
     assert cfg.token == "file_token"
-    assert cfg.username == "sondov"
+    assert cfg.username == "tester"
 
 
 def test_explicit_profile_beats_global_profile(requests_mock, fs):

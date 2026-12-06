@@ -21,7 +21,7 @@ api_root = {api_root}
 profile = demo
 
 [profile:demo]
-username = sondov
+username = tester
 token_name = test-token-name
 token = {token}
 
@@ -176,7 +176,7 @@ api_root = {api_root}
 profile = demo
 
 [profile:demo]
-username = sondov
+username = tester
 token_name = test-token-name
 
 [app:cli]
@@ -194,7 +194,7 @@ def setup_fake_config_no_api_root(fs, token):
 profile = demo
 
 [profile:demo]
-username = sondov
+username = tester
 token_name = test-token-name
 token = {token}
 
@@ -313,7 +313,7 @@ api_root = https://example.test/v1/
 profile = demo
 
 [profile:demo]
-username = sondov
+username = tester
 token = tok
 """,
     )
