@@ -398,3 +398,22 @@ def test_changes_pages_through_journal(requests_mock):
         (3, "move", "c.txt"),
     ]
     assert changes[2].old_path == "b.txt"
+
+
+@pytest.mark.parametrize("status", [409, 412])
+def test_no_clobber_on_existing_file_is_always_409(requests_mock, status):
+    # the create-only PUT answers 409, an If-None-Match check may answer 412
+    s, base = _space(requests_mock)
+    requests_mock.register_uri("put", f"{base}/state.json", status_code=status, json={"message": "exists"})
+
+    with pytest.raises(Novem409):
+        s.content.write("state.json", "{}", no_clobber=True)
+
+
+def test_stale_if_match_is_not_reported_as_exists(requests_mock):
+    s, base = _space(requests_mock)
+    requests_mock.register_uri("put", f"{base}/state.json", status_code=412, json={"message": "precondition failed"})
+
+    with pytest.raises(NovemException, match="precondition failed") as exc:
+        s.content.write("state.json", "{}", no_clobber=True, if_match="stale")
+    assert not isinstance(exc.value, Novem409)
