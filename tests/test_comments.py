@@ -787,3 +787,42 @@ def test_context_reply_on_deleted_slug_says_so(requests_mock):
     with pytest.raises(Novem409, match="deleted comment"):
         ctx.reply("I agree!", title="agreed")
     assert not post.called
+
+
+# Text that parses as JSON: a topic create would read it as a payload
+_JSON_LOOKING = ["42", "true", '"quoted"', '{"a": 1}', "[1, 2]", '{"message": "inner"}']
+
+
+@pytest.mark.parametrize("text", _JSON_LOOKING)
+def test_context_reply_new_topic_wraps_text(requests_mock, text):
+    import json
+    import re
+
+    base = os.path.dirname(os.path.abspath(__file__))
+    put = requests_mock.register_uri("PUT", re.compile(r".*/vis/plots/myplot/threads/.*"), status_code=201)
+
+    # no focused comment and no existing topic: the reply creates a topic
+    ctx = Context("/u/alice/p/myplot", config_path=f"{base}/test.conf")
+    ctx._me = "tester"
+    ctx._raw_topics, ctx._raw_vars, ctx._topics = [], [], []
+    ctx.reply(text, title="fresh")
+
+    assert put.last_request.path.endswith("/threads/fresh")
+    assert put.last_request.headers["Content-type"] == "application/json"
+    assert json.loads(put.last_request.text) == {"message": text}
+
+
+@pytest.mark.parametrize("text", _JSON_LOOKING)
+def test_context_reply_comment_sends_text_as_is(requests_mock, text):
+    import re
+
+    base = os.path.dirname(os.path.abspath(__file__))
+    put = requests_mock.register_uri("PUT", re.compile(r".*/vis/plots/myplot/threads/.*"), status_code=201)
+
+    ctx = Context("/u/alice/p/myplot/c/@dana~topic", config_path=f"{base}/test.conf")
+    ctx._me = "tester"
+    ctx.reply(text, title="agreed")
+
+    assert put.last_request.path.endswith("/@dana~topic/comments/agreed")
+    assert put.last_request.headers["Content-type"] == "text/plain"
+    assert put.last_request.text == text

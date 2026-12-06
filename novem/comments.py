@@ -638,6 +638,7 @@ class Context(NovemAPI):
         slug = title or _gen_slug()
         username = self.me
         my_ref = f"@{username}~{slug}"
+        is_topic = False
 
         # Walk the full comment chain to reply under the correct parent
         if self._comment_chain:
@@ -657,15 +658,24 @@ class Context(NovemAPI):
             else:
                 create_path = f"{base}/{slug}"
                 full_path = f"{base}/{my_ref}"
+                is_topic = True
 
         msg_path = f"{full_path}/msg"
 
         # The create carries the text, so the comment never exists without
         # its message and two racing writers cannot overwrite each other.
+        # A comment create stores the body as the message. A topic create
+        # reads a body that parses as JSON as a structured payload and keeps
+        # only its "message", so text such as `42` or `{"a": 1}` would be
+        # lost: wrap it in that payload.
+        if is_topic:
+            content_type, body = "application/json", json.dumps({"message": text})
+        else:
+            content_type, body = "text/plain", text
         r = self._session.put(
             f"{self._api_root}{create_path}",
-            headers={"Content-type": "text/plain"},
-            data=text.encode("utf-8"),
+            headers={"Content-type": content_type},
+            data=body.encode("utf-8"),
         )
         if r.ok:
             return full_path

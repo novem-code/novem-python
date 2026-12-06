@@ -379,3 +379,19 @@ def test_dump_naming_your_own_username_is_complete(tmp_path):
         p.api_dump(outpath=str(tmp_path))
     assert (tmp_path / "name").is_file()
     assert not (tmp_path / PARTIAL_MARKER).exists()
+
+
+def test_dump_is_partial_when_identity_lookup_fails(tmp_path):
+    from novem.exceptions import Novem401
+
+    p, _ = _make_plot_with_remote(_flat_tree({"name": "x"}), user="me")
+
+    def fail() -> str:
+        raise Novem401("whoami failed")
+
+    p.whoami = fail
+    with redirect_stdout(StringIO()):
+        p.api_dump(outpath=str(tmp_path))
+    # we cannot tell whether the resource is ours, so a load must not delete
+    assert (tmp_path / "name").is_file()
+    assert (tmp_path / PARTIAL_MARKER).is_file()
