@@ -7,7 +7,7 @@ import os
 import pytest
 
 from novem import Space
-from novem.exceptions import Novem404, NovemException
+from novem.exceptions import Novem404, Novem409, NovemException
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = f"{BASE}/test.conf"
@@ -172,7 +172,7 @@ def test_write_str_sets_content_type_from_extension(requests_mock):
         context.status_code = 201
         return ""
 
-    requests_mock.register_uri("put", f"{base}/doc.json", text=on_put)
+    requests_mock.register_uri("post", f"{base}/doc.json", text=on_put)
 
     s.content["doc.json"] = '{"a": 1}'
     assert seen["body"] == b'{"a": 1}'
@@ -189,7 +189,7 @@ def test_write_bytes(requests_mock):
         context.status_code = 201
         return ""
 
-    requests_mock.register_uri("put", f"{base}/blob.bin", text=on_put)
+    requests_mock.register_uri("post", f"{base}/blob.bin", text=on_put)
 
     s.content["blob.bin"] = b"\x00\x01\x02"
     assert seen["body"] == b"\x00\x01\x02"
@@ -200,24 +200,52 @@ def test_write_conditions(requests_mock):
     s, base = _space(requests_mock)
     seen = {}
 
-    def on_put(request, context):
+    def on_write(request, context):
+        seen["method"] = request.method
         seen["if_match"] = request.headers.get("If-Match")
         seen["if_none_match"] = request.headers.get("If-None-Match")
         context.status_code = 200
         return ""
 
-    requests_mock.register_uri("put", f"{base}/state.json", text=on_put)
+    requests_mock.register_uri("post", f"{base}/state.json", text=on_write)
+    requests_mock.register_uri("put", f"{base}/state.json", text=on_write)
 
+    # a conditional replacement is still an upsert
     s.content.write("state.json", "{}", if_match="abc123")
+    assert seen["method"] == "POST"
     assert seen["if_match"] == "abc123"
 
+    # no_clobber means create-only, which is PUT
     s.content.write("state.json", "{}", no_clobber=True)
+    assert seen["method"] == "PUT"
     assert seen["if_none_match"] == "*"
+
+
+def test_write_replaces_with_post_not_put(requests_mock):
+    s, base = _space(requests_mock)
+    put = requests_mock.register_uri("put", f"{base}/doc.txt", status_code=409, json={"message": "exists"})
+    post = requests_mock.register_uri("post", f"{base}/doc.txt", status_code=200)
+
+    s.content["doc.txt"] = "v1"
+    s.content["doc.txt"] = "v2"
+    s.content.write("doc.txt", "v3")
+    (s / "doc.txt").content = "v4"
+
+    assert not put.called
+    assert [r.body for r in post.request_history] == [b"v1", b"v2", b"v3", b"v4"]
+
+
+def test_create_conflict_raises_409(requests_mock):
+    s, base = _space(requests_mock)
+    requests_mock.register_uri("put", f"{base}/state.json", status_code=409, json={"message": "file exists"})
+
+    with pytest.raises(Novem409, match="file exists"):
+        s.content.write("state.json", "{}", no_clobber=True)
 
 
 def test_write_conflict_raises(requests_mock):
     s, base = _space(requests_mock)
-    requests_mock.register_uri("put", f"{base}/state.json", status_code=412, json={"message": "precondition failed"})
+    requests_mock.register_uri("post", f"{base}/state.json", status_code=412, json={"message": "precondition failed"})
 
     with pytest.raises(NovemException, match="precondition failed"):
         s.content.write("state.json", "{}", if_match="stale")
@@ -310,7 +338,7 @@ def test_space_path_content_and_size(requests_mock):
 
     url = f"{base}/path/to/document.json"
     requests_mock.register_uri("get", url, text=on_get)
-    requests_mock.register_uri("put", url, text=on_put)
+    requests_mock.register_uri("post", url, text=on_put)
 
     path = s / "path" / "to/document.json"
     assert str(path) == "path/to/document.json"

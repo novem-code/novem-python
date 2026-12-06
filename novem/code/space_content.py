@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Tuple, Union
 from urllib.parse import quote
 
-from novem.exceptions import Novem403, Novem404, NovemException, raise_on_response
+from novem.exceptions import Novem403, Novem404, Novem409, NovemException, raise_on_response
 
 if TYPE_CHECKING:
     from . import NovemCodeAPI
@@ -222,6 +222,15 @@ class SpaceContent:
             raise Novem404(f"{path or '/'}")
         if r.status_code == 403:
             raise Novem403(f"{path or '/'}")
+        if r.status_code == 409:
+            # raise_on_response treats 409 as success; for content requests it
+            # means the write did not happen (e.g. a create-only PUT on an
+            # existing file), so it must not pass silently.
+            try:
+                message = r.json().get("message") or r.text
+            except ValueError:
+                message = r.text
+            raise Novem409(message or f"{path or '/'}: conflict")
         if not r.ok:
             raise_on_response(r)
 
@@ -346,8 +355,9 @@ class SpaceContent:
         """Write a file (create or replace); parent folders are auto-created.
 
         ``if_match`` writes only when the file's current ETag matches;
-        ``no_clobber`` refuses to replace an existing file. Both surface a
-        412 as a NovemException when the condition fails.
+        ``no_clobber`` refuses to replace an existing file. A failed
+        condition raises a NovemException (412, or Novem409 when the file
+        already exists).
         """
         npath = _norm(path)
         if npath.endswith("/"):
@@ -364,7 +374,9 @@ class SpaceContent:
         if no_clobber:
             headers["If-None-Match"] = "*"
 
-        self._request("PUT", npath, headers=headers, data=body)
+        # PUT is create-only (409 if the file exists); POST is the upsert.
+        method = "PUT" if no_clobber else "POST"
+        self._request(method, npath, headers=headers, data=body)
 
     def write_bytes(
         self,
