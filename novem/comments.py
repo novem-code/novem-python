@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
-from .api_ref import NovemAPI
+from .api_ref import Novem409, NovemAPI
 
 # Single-letter FQNP type codes to API path plurals
 _TYPE_MAP: Dict[str, str] = {
@@ -567,6 +567,11 @@ class Context(NovemAPI):
         Args:
             text: The message body.
             title: Optional slug for the comment. Auto-generated if omitted.
+
+        Raises:
+            Novem409: a comment with this slug already exists with different
+                text (e.g. a concurrent writer won the race). Repeating a
+                reply with the same text is a no-op.
         """
         self._do_reply(text, title)
 
@@ -652,8 +657,18 @@ class Context(NovemAPI):
                 create_path = f"{base}/{slug}"
                 full_path = f"{base}/{my_ref}"
 
-        self.create(create_path)  # 409 (already exists) returns False — fine, we'll update
-        self.write(f"{full_path}/msg", text)
+        msg_path = f"{full_path}/msg"
+        if not self.create(create_path):
+            # 409: the comment already exists. Writing over it is right when
+            # it is our own earlier attempt (same text, or created but never
+            # written), but not when another writer won the create race with
+            # different text -- that would silently replace their message.
+            existing = self.read(msg_path)
+            if existing.strip() == text.strip():
+                return full_path
+            if existing.strip():
+                raise Novem409(f"{full_path} already exists with different text")
+        self.write(msg_path, text)
         return full_path
 
 
