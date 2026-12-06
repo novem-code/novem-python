@@ -87,8 +87,9 @@ class NovemCodeAPI(NovemTreeSync, NovemAPI):
         if "user" in kwargs and kwargs["user"]:
             self.user = kwargs["user"]
 
-        if "create" not in kwargs or kwargs["create"]:
-            # create when used as an api unless specifically told not to
+        if ("create" not in kwargs or kwargs["create"]) and not self.user:
+            # create when used as an api unless specifically told not to;
+            # another user's resource is never created on their behalf
             self.api_create("")
 
         self.config = self._mk_config()
@@ -181,10 +182,7 @@ class NovemCodeAPI(NovemTreeSync, NovemAPI):
         relpath: relative path to the resource baseline, /config/type
                  for the type file in the config folder
         """
-        if self.user:
-            print(f"You cannot modify another user's {self._label}")
-            return
-
+        # another user's resource: the server's share permissions decide
         path = self._path(relpath)
 
         if self._debug:
@@ -205,8 +203,10 @@ class NovemCodeAPI(NovemTreeSync, NovemAPI):
         """
         relpath: relative path to the resource baseline
         """
-        if self.user:
-            print(f"You cannot modify another user's {self._label}")
+        if self.user and not relpath.strip("/"):
+            # the server refuses to create a resource in another user's
+            # namespace, whatever the shares grant
+            print(f"Skipping create: a {self._label} cannot be created in another user's namespace")
             return
 
         path = self._path(relpath)
@@ -236,10 +236,7 @@ class NovemCodeAPI(NovemTreeSync, NovemAPI):
                  for the type file in the config folder
         value: the value to write to the file
         """
-        if self.user:
-            print(f"You cannot modify another user's {self._label}")
-            return
-
+        # another user's resource: the server's share permissions decide
         path = self._path(relpath)
 
         if self._debug:
@@ -336,9 +333,6 @@ class NovemCodeAPI(NovemTreeSync, NovemAPI):
     def _sync_base(self, user_aware: bool) -> str:
         # _path() is already user-aware
         return self._path()
-
-    def _sync_label(self) -> str:
-        return self._label
 
     def api_tree(self, colors: bool = False, relpath: str = "/") -> str:
         """

@@ -86,9 +86,10 @@ class NovemVisAPI(NovemTreeSync, NovemAPI):
         if debug:
             self._debug = True
 
-        if create:
+        if create and not self.user:
             # always create when used as an api unless specifically told not
-            # to (the CLI passes create=False to avoid spurious creation)
+            # to (the CLI passes create=False to avoid spurious creation).
+            # Another user's vis is never created on their behalf.
             self.api_create("")
 
         if qpr:
@@ -151,14 +152,11 @@ class NovemVisAPI(NovemTreeSync, NovemAPI):
             return f"{self._api_root}users/{self.user}/vis/{self._vispath}/{self.id}"
         return f"{self._api_root}vis/{self._vispath}/{self.id}"
 
-    def _sync_label(self) -> str:
-        return self._vispath or "vis"
-
     def _path(self, relpath: str = "", user_aware: bool = False) -> str:
         """URL for a path relative to this vis.
 
-        Only GET supports the custom user pathing, so user_aware is opt-in
-        rather than inferred from self.user.
+        Pass user_aware=True to address another user's vis (users/<user>/...);
+        the server's share permissions then decide each request.
         """
         return f"{self._sync_base(user_aware)}{norm_relpath(relpath)}"
 
@@ -318,11 +316,8 @@ class NovemVisAPI(NovemTreeSync, NovemAPI):
                  for the type file in the config folder
         value: the value to write to the file
         """
-        if self.user:
-            print(f"You cannot modify another user's {self._vispath}")
-            return
-
-        path = self._path(relpath)
+        # another user's vis: the server's share permissions decide
+        path = self._path(relpath, user_aware=True)
 
         if self._debug:
             print(f"DELETE: {path}")
@@ -353,11 +348,13 @@ class NovemVisAPI(NovemTreeSync, NovemAPI):
                  for the type file in the config folder
         value: the value to write to the file
         """
-        if self.user:
-            print(f"You cannot modify another user's {self._vispath}")
+        if self.user and not relpath.strip("/"):
+            # the server refuses to create a resource in another user's
+            # namespace, whatever the shares grant
+            print(f"Skipping create: {self._vispath or 'vis'} cannot be created in another user's namespace")
             return
 
-        path = self._path(relpath)
+        path = self._path(relpath, user_aware=True)
 
         if self._debug:
             print(f"PUT: {path}")
@@ -384,11 +381,8 @@ class NovemVisAPI(NovemTreeSync, NovemAPI):
                  for the type file in the config folder
         value: the value to write to the file
         """
-        if self.user:
-            print(f"You cannot modify another user's {self._vispath}")
-            return
-
-        path = self._path(relpath)
+        # another user's vis: the server's share permissions decide
+        path = self._path(relpath, user_aware=True)
 
         if self._debug:
             print(f"POST: {path}")

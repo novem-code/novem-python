@@ -3,6 +3,7 @@ from io import StringIO
 from pathlib import Path
 
 from novem import Plot
+from novem.sync import PARTIAL_MARKER
 
 config_file = str(Path(__file__).resolve().parent / "test.conf")
 
@@ -63,12 +64,14 @@ class FakeSession:
         return FakeResp(status_code=404 if path in self.fail_paths else 200)
 
 
-def _make_plot_with_remote(tree, fail_paths=None):
-    p = Plot(id="test_plot", create=False, config_path=config_file)
-    read_prefix = f"{p._api_root}vis/plots/{p.id}/"
-    write_prefix = f"{p._api_root}vis/plots/{p.id}"
+def _make_plot_with_remote(tree, fail_paths=None, user=None):
+    p = Plot(id="test_plot", create=False, user=user, config_path=config_file)
+    scope = f"users/{user}/" if user else ""
+    read_prefix = f"{p._api_root}{scope}vis/plots/{p.id}/"
+    write_prefix = f"{p._api_root}{scope}vis/plots/{p.id}"
     session = FakeSession(tree, read_prefix, write_prefix, fail_paths=fail_paths)
     p._session = session
+    p.whoami = lambda: "me"
     return p, session
 
 
@@ -286,3 +289,93 @@ def test_load_sync_ignores_tags(tmp_path):
     assert not any("tags" in c for c in all_calls)
     assert all_calls == []
     assert "0 created, 0 overwritten, 0 deleted, 1 unchanged" in out.getvalue()
+
+
+def _flat_tree(files, actions=None):
+    """A root listing of plain files, each with FILE_ACTIONS unless overridden."""
+    actions = actions or {}
+    listing = [
+        {"name": name, "type": "file", "permissions": "rw", "actions": actions.get(name, FILE_ACTIONS)}
+        for name in files
+    ]
+    tree = {"": ("dir", listing)}
+    tree.update({f"/{name}": ("file", content) for name, content in files.items()})
+    return tree
+
+
+def _load(p, path):
+    out = StringIO()
+    with redirect_stdout(out):
+        p.api_load(inpath=str(path))
+    return out.getvalue()
+
+
+def test_load_sync_leaves_resettable_notifications_alone(tmp_path):
+    # once notifications gains DELETE (a reset to default), it still must not be
+    # managed: a dump without it must not reset the caller's preference, and a
+    # stale copy must not be written back
+    tree = _flat_tree({"name": "x", "notifications": "important"})
+    p, session = _make_plot_with_remote(tree)
+
+    _write_local(str(tmp_path / "old"), {"name": "x"})
+    _load(p, tmp_path / "old")
+    _write_local(str(tmp_path / "stale"), {"name": "x", "notifications": "info"})
+    _load(p, tmp_path / "stale")
+
+    assert session.puts + session.posts + session.deletes == []
+
+
+def test_load_sync_partial_dump_never_deletes(tmp_path):
+    tree = _flat_tree({"name": "old", "logo": "owner-only"})
+    p, session = _make_plot_with_remote(tree)
+    _write_local(str(tmp_path), {"name": "new", PARTIAL_MARKER: "partial"})
+
+    summary = _load(p, tmp_path)
+
+    assert session.deletes == []
+    assert session.posts == ["/name"]  # the marker itself is never uploaded
+    assert session.puts == []
+    assert "keeping 1 remote file(s)" in summary
+    assert "0 created, 1 overwritten, 0 deleted, 0 unchanged" in summary
+
+
+def test_dump_of_another_users_resource_is_partial_and_round_trips(tmp_path):
+    # a reader's listing carries no DELETE, so the reader's dump omits `logo`
+    reader_tree = _flat_tree({"name": "x", "logo": "img"}, actions={"name": FILE_ACTIONS, "logo": RO_ACTIONS})
+    reader, _ = _make_plot_with_remote(reader_tree, user="owner")
+    with redirect_stdout(StringIO()):
+        reader.api_dump(outpath=str(tmp_path))
+
+    assert (tmp_path / PARTIAL_MARKER).is_file()
+    assert not (tmp_path / "logo").exists()
+
+    # the owner loading that dump keeps `logo`
+    owner, session = _make_plot_with_remote(_flat_tree({"name": "x", "logo": "img"}))
+    _load(owner, tmp_path)
+    assert session.puts + session.posts + session.deletes == []
+
+    # a later full dump into the same folder drops the stale marker
+    with redirect_stdout(StringIO()):
+        owner.api_dump(outpath=str(tmp_path))
+    assert not (tmp_path / PARTIAL_MARKER).exists()
+
+
+def test_load_into_another_users_resource_targets_their_namespace(tmp_path):
+    # the FakeSession only answers the users/owner/... prefix, so a load that
+    # fell back to the caller's own plot would read nothing and create `name`
+    p, session = _make_plot_with_remote(_flat_tree({"name": "old"}), user="owner")
+    _write_local(str(tmp_path), {"name": "new"})
+
+    summary = _load(p, tmp_path)
+
+    assert session.posts == ["/name"]
+    assert session.puts == []
+    assert "0 created, 1 overwritten" in summary
+
+
+def test_dump_naming_your_own_username_is_complete(tmp_path):
+    p, _ = _make_plot_with_remote(_flat_tree({"name": "x"}), user="me")
+    with redirect_stdout(StringIO()):
+        p.api_dump(outpath=str(tmp_path))
+    assert (tmp_path / "name").is_file()
+    assert not (tmp_path / PARTIAL_MARKER).exists()

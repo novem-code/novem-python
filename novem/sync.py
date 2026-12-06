@@ -1,7 +1,17 @@
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Callable, Dict, List, Optional, Set, Tuple
 
 import requests
+
+# Written at the root of a dump that may not hold every managed file, so a
+# later load knows not to delete what the dump merely could not see.
+PARTIAL_MARKER = ".novem-partial"
+
+# Files the sync must not manage even if they list DELETE. `notifications`
+# is the caller's own per-resource preference, and a DELETE on it resets that
+# preference to the default rather than removing a stored file, so restoring
+# a dump that lacks it would silently reset the preference.
+_UNMANAGED = frozenset({"/notifications"})
 
 
 class NovemTreeSync:
@@ -12,32 +22,37 @@ class NovemTreeSync:
     walks that tree to disk; load treats a dumped folder as the desired state
     and syncs the remote tree to match it (create / overwrite / delete).
 
-    Concrete classes mix this in and provide two hooks plus the usual
+    Concrete classes mix this in and provide one hook plus the usual
     ``self._session`` / ``self.user`` attributes:
 
       * ``_sync_base(user_aware)`` - the resource's base URL WITHOUT a trailing
         slash (e.g. ``.../vis/plots/myplot``). When ``user_aware`` is true and
-        the resource belongs to another user, return that user-scoped path so
-        dump can read it.
-      * ``_sync_label()`` - a noun for the "cannot modify another user's X"
-        message (e.g. ``"plots"`` / ``"job"``).
+        the resource belongs to another user, return that user-scoped path.
 
     Only real, round-trippable files are synced. The directory listing reports
     every leaf as ``type="file"``, so selection keys on the DELETE verb in each
     node's ``actions``: read-only files (no DELETE) and virtual/computed files
-    like ``notifications`` (POST but no DELETE) are excluded. Shares
-    (``/shared/``) round-trip as links created via PUT; tags (``/tags/``) are
-    excluded entirely (managed via the -t CLI flag).
+    like ``notifications`` (POST but no DELETE) are excluded. POST alone is no
+    sign of a stored file: a mail's ``status`` sends the mail and a job's
+    ``data`` runs the job, and both are POST-only. Shares
+    (``/shared/``) round-trip as links created via PUT; tags (``/tags/``) and
+    ``notifications`` are excluded entirely.
+
+    A dump of another user's resource only holds what that user's shares
+    let the caller see, so it can omit files the owner has (a read-only
+    sharee does not see ``config`` or ``data`` at all). Such a dump is marked
+    partial (see ``PARTIAL_MARKER``) and loading it never deletes. If
+    listings come to report each caller's own actions, a sharee without
+    DELETE will dump and load little or nothing: selection deliberately does
+    not fall back to POST (see above).
     """
 
     # supplied by the concrete NovemAPI subclass
     _session: requests.Session
     user: Optional[str]
+    whoami: Callable[[], str]  # declared only: a method here would shadow NovemAPI's
 
     def _sync_base(self, user_aware: bool) -> str:  # pragma: no cover - hook
-        raise NotImplementedError
-
-    def _sync_label(self) -> str:  # pragma: no cover - hook
         raise NotImplementedError
 
     # Directories a walk lists but does not descend into, mapped to a short
@@ -81,6 +96,21 @@ class NovemTreeSync:
         """
         read_root = f"{self._sync_base(user_aware=True)}/"
         out = Path(outpath)
+        marker = out / PARTIAL_MARKER
+
+        # Our own resource dumps in full. Another user's resource shows only
+        # what our share grants, so files its owner has may be missing.
+        partial = bool(self.user) and self.user != self.whoami()
+        if partial:
+            out.mkdir(parents=True, exist_ok=True)
+            marker.write_text(
+                "This dump was taken through another user's share and may omit files.\n"
+                "Loading it creates and overwrites files but never deletes any.\n",
+                encoding="utf-8",
+            )
+            print(f"Partial dump:    {marker}")
+        elif marker.exists():
+            marker.unlink()
 
         def write_file(api_path: str, content: str) -> None:
             fp = out / api_path.lstrip("/")
@@ -126,6 +156,9 @@ class NovemTreeSync:
                 if r["type"] in ["file", "link"] and "DELETE" not in r.get("actions", []):
                     continue
 
+                if child_path in _UNMANAGED:
+                    continue
+
                 skip = self._walk_skip("", child_path)
                 if skip:
                     print(f"Skipping {skip}: {child_path}")
@@ -145,6 +178,9 @@ class NovemTreeSync:
         def walk(full: Path, api_path: str) -> None:
             # tags are managed via the -t CLI flag, not the load/dump sync
             if api_path == "/tags" or api_path.startswith("/tags/"):
+                return
+
+            if api_path == f"/{PARTIAL_MARKER}":
                 return
 
             if full.is_file():
@@ -206,6 +242,9 @@ class NovemTreeSync:
                 if r["type"] in ["file", "link"] and "DELETE" not in r.get("actions", []):
                     skipped.add(child_path)
                     continue
+                if child_path in _UNMANAGED:
+                    skipped.add(child_path)
+                    continue
                 rec_tree(child_path)
 
         rec_tree("")
@@ -218,20 +257,22 @@ class NovemTreeSync:
 
           * files that don't exist remotely are created
           * files whose content differs are overwritten
-          * remote files no longer present locally are deleted
+          * remote files no longer present locally are deleted, unless the
+            dump is partial (see ``PARTIAL_MARKER``)
           * unchanged files are left untouched
+
+        For another user's resource the server's share permissions decide each
+        write; a refused write (the server answers 404 or 403, depending on
+        the resource) is reported as a failure.
 
         With dry_run=True no state-changing requests are sent; the actions that
         would be taken are printed instead.
         """
-        if self.user:
-            print(f"You cannot modify another user's {self._sync_label()}")
-            return
-
-        base = self._sync_base(user_aware=False)
+        base = self._sync_base(user_aware=True)
         read_root = f"{base}/"
         prefix = "[dry-run] " if dry_run else ""
 
+        partial = (Path(inpath) / PARTIAL_MARKER).is_file()
         local = self._collect_local_files(inpath)
         remote, skipped = self._collect_remote_files(read_root)
 
@@ -242,6 +283,11 @@ class NovemTreeSync:
         # delete deepest paths first so we don't strand children
         to_delete = sorted((p for p in remote if p not in local), reverse=True)
         unchanged = sum(1 for p in local if p in remote and local[p] == remote[p])
+
+        if partial and to_delete:
+            # the dump could not see everything, so absence proves nothing
+            print(f"{prefix}Partial dump: keeping {len(to_delete)} remote file(s) it does not contain")
+            to_delete = []
 
         created = overwritten = deleted = failed = 0
 

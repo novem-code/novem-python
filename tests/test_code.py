@@ -9,7 +9,10 @@ import io
 import os
 from contextlib import redirect_stdout
 
+import pytest
+
 from novem import Computer, Image, Space
+from novem.exceptions import Novem403
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = f"{BASE}/test.conf"
@@ -68,11 +71,16 @@ def test_space_user_scoped_reads(requests_mock):
     s = Space("team", user="other", create=False, config_path=CONFIG_FILE)
     assert s.name == "Team space"
 
-    # writes to another user's resource are refused client-side
-    f = io.StringIO()
-    with redirect_stdout(f):
-        s.name = "nope"
-    assert "another user's space" in f.getvalue()
+    # writes go to the user-scoped path and the server's shares decide
+    post = requests_mock.register_uri("post", f"{api_root}users/other/code/spaces/team/name", text="")
+    s.name = "renamed"
+    assert post.last_request.text == "renamed"
+
+    requests_mock.register_uri(
+        "post", f"{api_root}users/other/code/spaces/team/description", status_code=403, json={"message": "denied"}
+    )
+    with pytest.raises(Novem403, match="denied"):
+        s.description = "nope"
 
 
 def test_computer_status_and_config(requests_mock):
