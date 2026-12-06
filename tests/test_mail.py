@@ -6,6 +6,8 @@ from contextlib import redirect_stdout
 from functools import partial
 from unittest.mock import patch
 
+import pytest
+
 from novem import Mail, Plot
 from novem.mail import AuthorSection, ParagraphSection, PreviewSection, VisSection
 from novem.utils import API_ROOT
@@ -912,3 +914,55 @@ def test_mail_log(requests_mock, fs):
 
     # Assert that the output matches the expected string
     assert output == "log_test_mail"
+
+
+@pytest.mark.parametrize(
+    "stored,expected",
+    [("yes", True), ("YES", True), ("no", False), ("true", False), ("1", False), ("", False), ("yes\n", False)],
+)
+def test_mail_reply_to_readback(requests_mock, stored, expected):
+    # on only for the one spelling the server acts on
+    m = setup_mail_mock(requests_mock, {"mail_id": "test_mail", "reqs": []})
+    requests_mock.register_uri("get", f"{API_ROOT}vis/mails/test_mail/config/reply_to", text=stored)
+    assert m.reply_to is expected
+
+
+@pytest.mark.parametrize(
+    "stored,expected",
+    [("yes", True), ("true", True), ("", True), ("garbage", True), ("no", False), (" Off\n", False), ("nope", False)],
+)
+def test_mail_enabled_readback(requests_mock, stored, expected):
+    # on unless explicitly switched off, as the server's send check reads it
+    m = setup_mail_mock(requests_mock, {"mail_id": "test_mail", "reqs": []})
+    requests_mock.register_uri("get", f"{API_ROOT}vis/mails/test_mail/config/enabled", text=stored)
+    assert m.enabled is expected
+
+
+@pytest.mark.parametrize("field", ["reply_to", "enabled"])
+@pytest.mark.parametrize(
+    "value,sent",
+    [
+        (True, "yes"),
+        (False, "no"),
+        ("true", "yes"),
+        ("YeS", "yes"),
+        (" off ", "no"),
+        ("False", "no"),
+        ("maybe", "maybe"),
+    ],
+)
+def test_mail_switch_write(requests_mock, field, value, sent):
+    m = setup_mail_mock(requests_mock, {"mail_id": "test_mail", "reqs": []})
+    post = requests_mock.register_uri("post", f"{API_ROOT}vis/mails/test_mail/config/{field}", text="")
+    setattr(m, field, value)
+    assert post.last_request.text == sent
+
+
+def test_mail_constructor_normalises_reply_to(requests_mock):
+    posts = []
+    requests_mock.register_uri("put", f"{API_ROOT}vis/mails/test_mail", text="")
+    requests_mock.register_uri(
+        "post", f"{API_ROOT}vis/mails/test_mail/config/reply_to", text=lambda r, c: posts.append(r.text) or ""
+    )
+    Mail("test_mail", reply_to="true", config_path=os.path.join(os.path.dirname(__file__), "test.conf"))
+    assert posts == ["yes"]
